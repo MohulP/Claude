@@ -52,6 +52,7 @@ export async function enforceRateLimit(
   limiter: Ratelimit,
   identifier: string
 ): Promise<NextResponse | null> {
+  if (process.env.DISABLE_RATE_LIMIT === "true") return null;
   const { success, limit, remaining, reset } = await limiter.limit(identifier);
 
   if (!success) {

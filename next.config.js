@@ -1,8 +1,16 @@
 /** @type {import('next').NextConfig} */
 
+const isDev = process.env.NODE_ENV !== "production";
+
+// Next.js dev mode relies on `eval` for hot-reload source maps, so
+// 'unsafe-eval' is only permitted outside of production builds.
+const scriptSrc = isDev
+  ? "'self' 'unsafe-inline' 'unsafe-eval' https://cdn.plaid.com"
+  : "'self' 'unsafe-inline' https://cdn.plaid.com";
+
 const contentSecurityPolicy = `
   default-src 'self';
-  script-src 'self' 'unsafe-inline' https://cdn.plaid.com;
+  script-src ${scriptSrc};
   style-src 'self' 'unsafe-inline';
   img-src 'self' data: https:;
   font-src 'self' data:;
