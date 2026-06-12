@@ -1,0 +1,167 @@
+// Prisma schema for the read-only banking dashboard.
+// No raw bank credentials are ever stored — only encrypted Plaid access tokens.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// NextAuth (Auth.js) required models
+// ---------------------------------------------------------------------------
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ---------------------------------------------------------------------------
+// Application models
+// ---------------------------------------------------------------------------
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String?   @unique
+  emailVerified DateTime?
+  image         String?
+
+  // Credentials auth
+  passwordHash String?
+
+  // Multi-factor authentication (TOTP)
+  mfaSecretCiphertext String? // AES-256-GCM encrypted TOTP secret
+  mfaSecretIv         String?
+  mfaSecretAuthTag    String?
+  mfaEnabled          Boolean @default(false)
+
+  // Notification preferences
+  dailyInsightsEnabled Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  accounts        Account[]
+  sessions        Session[]
+  plaidItems      PlaidItem[]
+  insightEmailLog InsightEmailLog[]
+}
+
+/// Represents a single bank connection (a Plaid "Item").
+/// The access token is encrypted at rest using AES-256-GCM.
+model PlaidItem {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  plaidItemId String @unique
+  institutionId   String?
+  institutionName String?
+
+  // AES-256-GCM encrypted Plaid access token
+  accessTokenCiphertext String
+  accessTokenIv         String
+  accessTokenAuthTag    String
+
+  status    PlaidItemStatus @default(ACTIVE)
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+
+  bankAccounts BankAccount[]
+}
+
+enum PlaidItemStatus {
+  ACTIVE
+  ERROR
+  REVOKED
+}
+
+/// A read-only snapshot of an individual account (checking, savings, credit, etc).
+model BankAccount {
+  id          String    @id @default(cuid())
+  plaidItemId String
+  plaidItem   PlaidItem @relation(fields: [plaidItemId], references: [id], onDelete: Cascade)
+
+  plaidAccountId String  @unique
+  name           String
+  officialName   String?
+  mask           String?
+  type           String
+  subtype        String?
+
+  currentBalanceCents   Int?
+  availableBalanceCents Int?
+  isoCurrencyCode       String? @default("USD")
+
+  updatedAt DateTime @updatedAt
+  createdAt DateTime @default(now())
+
+  transactions Transaction[]
+}
+
+/// Cached read-only transaction data fetched from Plaid.
+model Transaction {
+  id            String      @id @default(cuid())
+  bankAccountId String
+  bankAccount   BankAccount @relation(fields: [bankAccountId], references: [id], onDelete: Cascade)
+
+  plaidTransactionId String  @unique
+  name               String
+  merchantName       String?
+  amountCents        Int
+  isoCurrencyCode    String? @default("USD")
+  category           String?
+  pending            Boolean @default(false)
+  date               DateTime
+
+  createdAt DateTime @default(now())
+
+  @@index([bankAccountId, date])
+}
+
+/// Audit log of the daily agentic insight emails that have been sent.
+model InsightEmailLog {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  summary   String   @db.Text
+  sentAt    DateTime @default(now())
+
+  @@index([userId, sentAt])
+}
