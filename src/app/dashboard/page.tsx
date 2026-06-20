@@ -1,128 +1,119 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { motion } from "framer-motion";
+import { Landmark } from "lucide-react";
 
-import { MetricsRibbon } from "@/components/dashboard/metrics-ribbon";
-import { BalanceChart, type BalancePoint } from "@/components/dashboard/balance-chart";
-import { TransactionsTable } from "@/components/dashboard/transactions-table";
+import { NetWorthHero, NetWorthHeroSkeleton } from "@/components/dashboard/net-worth-hero";
+import { CategoryDonut } from "@/components/dashboard/category-donut";
+import { CategoryPanel, CategoryPanelSkeleton } from "@/components/dashboard/category-panel";
 import { ConnectBankButton } from "@/components/dashboard/connect-bank-button";
-import { MetricsRibbonSkeleton, ChartSkeleton } from "@/components/dashboard/skeletons";
-
-interface Account {
-  id: string;
-  currentBalanceCents: number | null;
-}
-
-interface TransactionForChart {
-  amountCents: number;
-  date: string;
-}
-
-interface InsightsSummary {
-  totalBalanceCents: number;
-  monthlySpentCents: number;
-  alerts: { type: string; title: string; description: string }[];
-}
+import type { NetWorthSnapshot } from "@/lib/net-worth";
 
 export default function DashboardOverviewPage() {
-  const [accounts, setAccounts] = useState<Account[] | null>(null);
-  const [transactions, setTransactions] = useState<TransactionForChart[] | null>(null);
-  const [insights, setInsights] = useState<InsightsSummary | null>(null);
-  const [refreshKey, setRefreshKey] = useState(0);
+  const [snapshot, setSnapshot] = useState<NetWorthSnapshot | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [error, setError] = useState(false);
 
-  useEffect(() => {
-    let cancelled = false;
-
-    async function load() {
-      const [accountsRes, transactionsRes, insightsRes] = await Promise.all([
-        fetch("/api/plaid/accounts"),
-        fetch("/api/plaid/transactions?limit=200"),
-        fetch("/api/insights/summary"),
-      ]);
-
-      if (cancelled) return;
-
-      if (accountsRes.ok) {
-        const data = await accountsRes.json();
-        setAccounts(data.accounts);
-      }
-      if (transactionsRes.ok) {
-        const data = await transactionsRes.json();
-        setTransactions(data.transactions);
-      }
-      if (insightsRes.ok) {
-        const data = await insightsRes.json();
-        setInsights(data);
-      }
+  const load = useCallback(async (refresh = false) => {
+    if (refresh) setIsRefreshing(true);
+    setError(false);
+    try {
+      const res = await fetch(`/api/net-worth${refresh ? "?refresh=true" : ""}`);
+      if (!res.ok) throw new Error("Failed");
+      const data: NetWorthSnapshot = await res.json();
+      setSnapshot(data);
+    } catch {
+      setError(true);
+    } finally {
+      setIsRefreshing(false);
     }
+  }, []);
 
-    load();
-    return () => {
-      cancelled = true;
-    };
-  }, [refreshKey]);
+  useEffect(() => { load(); }, [load]);
 
-  const totalBalanceCents = useMemo(() => {
-    if (!accounts) return 0;
-    return accounts.reduce((sum, a) => sum + (a.currentBalanceCents ?? 0), 0);
-  }, [accounts]);
-
-  const balanceHistory = useMemo<BalancePoint[]>(() => {
-    if (!transactions) return [];
-
-    const days = 30;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    const points: BalancePoint[] = [];
-    for (let i = days; i >= 0; i--) {
-      const day = new Date(today);
-      day.setDate(day.getDate() - i);
-
-      // Sum of transactions strictly after this day (i.e. that happened
-      // between this day and today), used to reconstruct the historical
-      // balance from the current balance.
-      const netChangeSince = transactions
-        .filter((t) => new Date(t.date) > day)
-        .reduce((sum, t) => sum + t.amountCents, 0);
-
-      points.push({
-        date: day.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
-        balanceCents: totalBalanceCents + netChangeSince,
-      });
-    }
-    return points;
-  }, [transactions, totalBalanceCents]);
-
-  const isLoading = accounts === null || transactions === null || insights === null;
+  const hasAccounts = snapshot && snapshot.categories.some((c) => c.accounts.length > 0);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 pb-10">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-2xl font-bold text-foreground">Overview</h2>
-          <p className="text-sm text-muted-foreground">A read-only summary of your linked accounts.</p>
+          <h2 className="text-xl font-bold text-foreground">Overview</h2>
+          <p className="text-sm text-muted-foreground">
+            All balances in USD · read-only
+          </p>
         </div>
-        <ConnectBankButton onSuccess={() => setRefreshKey((k) => k + 1)} />
+        <ConnectBankButton onSuccess={() => load(true)} />
       </div>
 
-      {isLoading ? (
-        <>
-          <MetricsRibbonSkeleton />
-          <ChartSkeleton />
-        </>
-      ) : (
-        <>
-          <MetricsRibbon
-            totalBalanceCents={insights.totalBalanceCents}
-            monthlySpentCents={insights.monthlySpentCents}
-            alertCount={insights.alerts.length}
-          />
-          <BalanceChart data={balanceHistory} />
-        </>
+      {error && (
+        <div className="rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+          Failed to load account data. Please refresh or try again later.
+        </div>
       )}
 
-      <TransactionsTable />
+      {/* Hero + donut */}
+      {snapshot === null ? (
+        <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
+          <NetWorthHeroSkeleton />
+          <div className="animate-pulse rounded-2xl border border-border bg-card h-52" />
+        </div>
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
+          <NetWorthHero
+            netUsdCents={snapshot.netUsdCents}
+            assetsUsdCents={snapshot.assetsUsdCents}
+            liabilitiesUsdCents={snapshot.liabilitiesUsdCents}
+            asOf={snapshot.asOf}
+            onRefresh={() => load(true)}
+            isRefreshing={isRefreshing}
+          />
+          <CategoryDonut
+            categories={snapshot.categories}
+            totalUsdCents={snapshot.assetsUsdCents}
+          />
+        </div>
+      )}
+
+      {/* Empty state */}
+      {snapshot !== null && !hasAccounts && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-border bg-card py-14 text-center"
+        >
+          <Landmark className="h-8 w-8 text-muted-foreground" />
+          <p className="text-sm font-medium text-foreground">No accounts linked yet</p>
+          <p className="text-sm text-muted-foreground">
+            Connect your bank, brokerage, or retirement account to get started.
+          </p>
+        </motion.div>
+      )}
+
+      {/* Category panels */}
+      {snapshot === null && (
+        <div className="space-y-3">
+          {[1, 2, 3].map((i) => <CategoryPanelSkeleton key={i} />)}
+        </div>
+      )}
+
+      {snapshot !== null && hasAccounts && (
+        <div className="space-y-3">
+          {snapshot.categories.map((cat, i) => (
+            <motion.div
+              key={cat.id}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: i * 0.04 }}
+            >
+              <CategoryPanel
+                category={cat}
+                defaultOpen={cat.id !== "debt"}
+              />
+            </motion.div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

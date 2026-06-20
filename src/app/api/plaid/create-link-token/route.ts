@@ -1,9 +1,8 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
-import { CountryCode, Products } from "plaid";
 
 import { authOptions } from "@/lib/auth";
-import { plaidClient } from "@/lib/plaid";
+import { plaidClient, PLAID_PRODUCTS, PLAID_COUNTRY_CODES } from "@/lib/plaid";
 import { apiRateLimiter, enforceRateLimit, getClientIdentifier } from "@/lib/rate-limit";
 import { env } from "@/env";
 
@@ -27,9 +26,9 @@ export async function POST(request: Request) {
   try {
     const response = await plaidClient.linkTokenCreate({
       user: { client_user_id: session.user.id },
-      client_name: "BankView Dashboard",
-      products: [Products.Transactions],
-      country_codes: [CountryCode.Us],
+      client_name: "Net Worth Dashboard",
+      products: PLAID_PRODUCTS,
+      country_codes: PLAID_COUNTRY_CODES,
       language: "en",
       webhook: `${env.NEXTAUTH_URL}/api/plaid/webhook`,
     });

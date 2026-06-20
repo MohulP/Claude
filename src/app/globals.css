@@ -4,35 +4,48 @@
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 240 10% 4%;
+    --background: 0 0% 97%;
+    --foreground: 150 15% 10%;
     --card: 0 0% 100%;
-    --card-foreground: 240 10% 4%;
-    --muted: 240 5% 96%;
-    --muted-foreground: 240 4% 46%;
+    --card-foreground: 150 15% 10%;
+    --muted: 150 8% 94%;
+    --muted-foreground: 150 5% 46%;
     --accent: 160 84% 39%;
     --accent-foreground: 0 0% 100%;
     --destructive: 0 72% 51%;
     --destructive-foreground: 0 0% 100%;
-    --border: 240 6% 90%;
+    --border: 150 8% 88%;
     --ring: 160 84% 39%;
     --radius: 0.75rem;
+
+    /* Sidebar brand colors (from prototype) */
+    --brand: 155 52% 24%;          /* #1F5C45 */
+    --brand-surface: 155 52% 20%;  /* slightly darker for hover */
+    --brand-text: 45 50% 92%;      /* #F4F1EA cream */
+    --brand-gold: 40 56% 52%;      /* #C29A45 gold accent */
+    --brand-line: 155 40% 30%;     /* sidebar divider */
   }
 
   .dark {
-    --background: 240 10% 4%;
-    --foreground: 0 0% 98%;
-    --card: 240 6% 10%;
-    --card-foreground: 0 0% 98%;
-    --muted: 240 5% 15%;
-    --muted-foreground: 240 5% 65%;
+    --background: 150 15% 6%;
+    --foreground: 0 0% 96%;
+    --card: 150 12% 10%;
+    --card-foreground: 0 0% 96%;
+    --muted: 150 10% 15%;
+    --muted-foreground: 150 5% 60%;
     --accent: 160 84% 39%;
     --accent-foreground: 0 0% 100%;
-    --destructive: 0 63% 31%;
+    --destructive: 0 63% 45%;
     --destructive-foreground: 0 0% 98%;
-    --border: 240 5% 18%;
+    --border: 150 8% 20%;
     --ring: 160 84% 39%;
     --radius: 0.75rem;
+
+    --brand: 155 52% 24%;
+    --brand-surface: 155 52% 20%;
+    --brand-text: 45 50% 92%;
+    --brand-gold: 40 56% 52%;
+    --brand-line: 155 40% 30%;
   }
 
   * {
