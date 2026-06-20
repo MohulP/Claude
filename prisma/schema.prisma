@@ -1,5 +1,9 @@
-// Prisma schema for the read-only banking dashboard.
-// No raw bank credentials are ever stored — only encrypted Plaid access tokens.
+// Prisma schema for the Net Worth Dashboard.
+// Security invariants:
+//   - No raw bank credentials stored — aggregators (Plaid, Setu AA) hold those.
+//   - All OAuth/consent tokens encrypted at rest (AES-256-GCM, key via AWS KMS in prod).
+//   - Account numbers never stored — only last-4 masks for display.
+//   - Every financial data read is logged in AuditLog (append-only).
 
 generator client {
   provider = "prisma-client-js"
@@ -80,6 +84,10 @@ model User {
   sessions        Session[]
   plaidItems      PlaidItem[]
   insightEmailLog InsightEmailLog[]
+  overseasItems   OverseasItem[]
+  manualAssets    ManualAsset[]
+  netWorthSnaps   NetWorthSnapshot[]
+  auditLogs       AuditLog[]
 }
 
 /// Represents a single bank connection (a Plaid "Item").
@@ -164,4 +172,174 @@ model InsightEmailLog {
   sentAt    DateTime @default(now())
 
   @@index([userId, sentAt])
+}
+
+// ---------------------------------------------------------------------------
+// Overseas (India) — Setu Account Aggregator (RBI AA framework)
+// ---------------------------------------------------------------------------
+
+/// A single Setu AA consent handle representing one linked Indian institution.
+/// The consent handle is encrypted at rest — same AES-256-GCM pattern as PlaidItem.
+model OverseasItem {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Setu AA identifiers
+  consentId     String  @unique
+  institutionId String?
+  institutionName String?
+
+  // AES-256-GCM encrypted Setu consent handle / access token
+  handleCiphertext String
+  handleIv         String
+  handleAuthTag    String
+
+  status    OverseasItemStatus @default(ACTIVE)
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+
+  overseasAccounts OverseasAccount[]
+}
+
+enum OverseasItemStatus {
+  ACTIVE
+  CONSENT_EXPIRED
+  REVOKED
+  ERROR
+}
+
+/// A read-only snapshot of an individual Indian account balance.
+/// Balances stored in both native currency (INR) and USD equivalent.
+/// Account numbers are NEVER stored — only last-4 mask.
+model OverseasAccount {
+  id             String       @id @default(cuid())
+  overseasItemId String
+  overseasItem   OverseasItem @relation(fields: [overseasItemId], references: [id], onDelete: Cascade)
+
+  // Display identifiers (no full account number)
+  externalId      String  @unique // hashed internal reference from AA
+  name            String
+  mask            String? // last-4 digits only
+  accountType     String  // savings | fd | mutual_fund | nps | ppf | epf
+  institutionName String?
+
+  // Balances in paisa (smallest INR unit, like cents for USD)
+  currentBalancePaisa   Int?
+  availableBalancePaisa Int?
+
+  // USD equivalent at last sync (stored for fast display without re-fetching FX)
+  currentBalanceUsdCents   Int?
+  availableBalanceUsdCents Int?
+
+  // FX rate used for the last USD conversion
+  fxRateUsed Float?
+  fxRateDate DateTime?
+
+  updatedAt DateTime @updatedAt
+  createdAt DateTime @default(now())
+
+  @@index([overseasItemId])
+}
+
+// ---------------------------------------------------------------------------
+// Manual assets (equity comp, real estate, etc.)
+// ---------------------------------------------------------------------------
+
+/// User-entered assets that can't be fetched from an aggregator.
+/// Covers RSUs, stock options, property, etc.
+model ManualAsset {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  name        String
+  description String?
+  category    ManualAssetCategory
+  // Value stored in USD cents, entered by user
+  valueUsdCents     Int
+  lastUpdatedByUser DateTime
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+enum ManualAssetCategory {
+  EQUITY_COMP   // RSUs, stock options, ESPP
+  REAL_ESTATE   // property value
+  RETIREMENT    // accounts not linkable via Plaid (e.g. EPF, PPF via manual)
+  CRYPTO        // cold wallet balances
+  OTHER
+}
+
+// ---------------------------------------------------------------------------
+// FX rate snapshots
+// ---------------------------------------------------------------------------
+
+/// Cached foreign-exchange rates used for INR→USD conversions.
+/// Stored for historical accuracy: a balance on a given date used the rate from that date.
+model FxSnapshot {
+  id         String   @id @default(cuid())
+  fromCurrency String // e.g. "INR"
+  toCurrency   String // e.g. "USD"
+  rate         Float
+  source       String   @default("exchangerate-api") // audit trail of rate source
+  capturedAt   DateTime @default(now())
+
+  @@index([fromCurrency, toCurrency, capturedAt])
+}
+
+// ---------------------------------------------------------------------------
+// Net worth snapshots (daily aggregated history)
+// ---------------------------------------------------------------------------
+
+/// Daily snapshot of the user's total net worth, broken down by category.
+/// Used to render the historical chart without re-querying every account.
+model NetWorthSnapshot {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  snapshotDate DateTime @db.Date
+
+  // All values in USD cents
+  totalUsdCents       Int
+  cashUsdCents        Int @default(0)
+  investUsdCents      Int @default(0)
+  retirementUsdCents  Int @default(0)
+  equityUsdCents      Int @default(0)
+  overseasUsdCents    Int @default(0)
+  liabilitiesUsdCents Int @default(0) // stored as positive; subtracted from total
+
+  createdAt DateTime @default(now())
+
+  @@unique([userId, snapshotDate])
+  @@index([userId, snapshotDate])
+}
+
+// ---------------------------------------------------------------------------
+// Audit log — append-only record of all financial data access
+// ---------------------------------------------------------------------------
+
+/// Every API call that returns financial data writes one row here.
+/// This table is append-only: the app layer never issues UPDATE or DELETE on it.
+/// Retained for 7 years to satisfy SOC 2 Type II evidence requirements.
+model AuditLog {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  // What was accessed
+  resource String // e.g. "plaid_accounts", "overseas_accounts", "net_worth"
+  action   String // e.g. "READ", "SYNC", "LINK", "REVOKE"
+
+  // Metadata (no raw PII)
+  ipHash    String? // SHA-256 of IP address — not reversible without the IP
+  userAgent String?
+  metadata  Json?   // additional context, must not contain PII
+
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([resource, createdAt])
 }
