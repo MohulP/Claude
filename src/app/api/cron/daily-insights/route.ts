@@ -55,7 +55,7 @@ export const { POST } = serve<{ trigger: "scheduled" | "manual" }>(
         });
 
         await resend.emails.send({
-          from: env.EMAIL_FROM_ADDRESS,
+          from: env.EMAIL_FROM_ADDRESS ?? "noreply@example.com",
           to: user.email,
           subject,
           html,

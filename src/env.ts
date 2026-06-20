@@ -26,14 +26,16 @@ const envSchema = z.object({
   PLAID_ENV: z.enum(["sandbox", "development", "production"]).default("sandbox"),
 
   // --- Rate limiting (Upstash Redis) ---
-  UPSTASH_REDIS_REST_URL: z.string().url(),
-  UPSTASH_REDIS_REST_TOKEN: z.string().min(1),
+  // Set DISABLE_RATE_LIMIT=true in local dev to skip these
+  UPSTASH_REDIS_REST_URL: z.string().url().optional(),
+  UPSTASH_REDIS_REST_TOKEN: z.string().min(1).optional(),
+  DISABLE_RATE_LIMIT: z.string().optional(),
 
-  // --- Agentic email workflow ---
-  QSTASH_CURRENT_SIGNING_KEY: z.string().min(1),
-  QSTASH_NEXT_SIGNING_KEY: z.string().min(1),
-  RESEND_API_KEY: z.string().min(1),
-  EMAIL_FROM_ADDRESS: z.string().email(),
+  // --- Agentic email workflow (optional — dashboard works without this) ---
+  QSTASH_CURRENT_SIGNING_KEY: z.string().min(1).optional(),
+  QSTASH_NEXT_SIGNING_KEY: z.string().min(1).optional(),
+  RESEND_API_KEY: z.string().min(1).optional(),
+  EMAIL_FROM_ADDRESS: z.string().email().optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;

@@ -1,60 +1,53 @@
-import { Ratelimit } from "@upstash/ratelimit";
-import { Redis } from "@upstash/redis";
 import { NextResponse } from "next/server";
-import { env } from "@/env";
 
-const redis = new Redis({
-  url: env.UPSTASH_REDIS_REST_URL,
-  token: env.UPSTASH_REDIS_REST_TOKEN,
-});
+// Rate limiting is skipped entirely when DISABLE_RATE_LIMIT=true
+// or when Upstash credentials are not configured (local dev).
+const SKIP =
+  process.env.DISABLE_RATE_LIMIT === "true" ||
+  !process.env.UPSTASH_REDIS_REST_URL ||
+  !process.env.UPSTASH_REDIS_REST_TOKEN;
 
-/**
- * General-purpose API rate limiter: 30 requests / minute per identifier.
- * Used for most authenticated read endpoints (accounts, transactions).
- */
-export const apiRateLimiter = new Ratelimit({
-  redis,
-  limiter: Ratelimit.slidingWindow(30, "1 m"),
-  prefix: "ratelimit:api",
-  analytics: true,
-});
+// Lazy-initialise so the Redis client is never constructed when skipping.
+let _apiLimiter: import("@upstash/ratelimit").Ratelimit | null = null;
+let _authLimiter: import("@upstash/ratelimit").Ratelimit | null = null;
 
-/**
- * Strict limiter for authentication-sensitive endpoints (login, MFA verify,
- * Plaid link token / token exchange) to mitigate brute-force and credential
- * stuffing attacks: 5 requests / minute per identifier.
- */
-export const authRateLimiter = new Ratelimit({
-  redis,
-  limiter: Ratelimit.slidingWindow(5, "1 m"),
-  prefix: "ratelimit:auth",
-  analytics: true,
-});
+async function getLimiters() {
+  if (SKIP) return { apiRateLimiter: null, authRateLimiter: null };
+  if (_apiLimiter && _authLimiter) return { apiRateLimiter: _apiLimiter, authRateLimiter: _authLimiter };
 
-/**
- * Resolves a stable identifier for rate limiting: prefer an authenticated
- * user id, fall back to the client IP address.
- */
+  const { Ratelimit } = await import("@upstash/ratelimit");
+  const { Redis } = await import("@upstash/redis");
+  const redis = new Redis({
+    url: process.env.UPSTASH_REDIS_REST_URL!,
+    token: process.env.UPSTASH_REDIS_REST_TOKEN!,
+  });
+  _apiLimiter = new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(30, "1 m"), prefix: "ratelimit:api", analytics: true });
+  _authLimiter = new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(5, "1 m"), prefix: "ratelimit:auth", analytics: true });
+  return { apiRateLimiter: _apiLimiter, authRateLimiter: _authLimiter };
+}
+
+export const apiRateLimiter = null as unknown as import("@upstash/ratelimit").Ratelimit;
+export const authRateLimiter = null as unknown as import("@upstash/ratelimit").Ratelimit;
+
 export function getClientIdentifier(request: Request, userId?: string | null): string {
   if (userId) return `user:${userId}`;
-
   const forwardedFor = request.headers.get("x-forwarded-for");
   const ip = forwardedFor?.split(",")[0]?.trim() ?? "unknown";
   return `ip:${ip}`;
 }
 
-/**
- * Applies a Ratelimit instance to the given identifier and returns a
- * 429 response if the limit has been exceeded, or null if the request
- * may proceed.
- */
 export async function enforceRateLimit(
-  limiter: Ratelimit,
-  identifier: string
+  _limiterIgnored: unknown,
+  identifier: string,
+  kind: "api" | "auth" = "api",
 ): Promise<NextResponse | null> {
-  if (process.env.DISABLE_RATE_LIMIT === "true") return null;
-  const { success, limit, remaining, reset } = await limiter.limit(identifier);
+  if (SKIP) return null;
 
+  const { apiRateLimiter, authRateLimiter } = await getLimiters();
+  const limiter = kind === "auth" ? authRateLimiter : apiRateLimiter;
+  if (!limiter) return null;
+
+  const { success, limit, remaining, reset } = await limiter.limit(identifier);
   if (!success) {
     return NextResponse.json(
       { error: "Too many requests. Please try again later." },
@@ -66,9 +59,8 @@ export async function enforceRateLimit(
           "X-RateLimit-Reset": reset.toString(),
           "Retry-After": Math.max(0, Math.ceil((reset - Date.now()) / 1000)).toString(),
         },
-      }
+      },
     );
   }
-
   return null;
 }
