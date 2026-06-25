@@ -1,167 +1,91 @@
-// Prisma schema for the read-only banking dashboard.
-// No raw bank credentials are ever stored — only encrypted Plaid access tokens.
+// Prisma schema for ApexTrack — the executive PM job-discovery dashboard.
+//
+// The frontend reads exclusively from this local cache (see PRD §5.2 "Refresh
+// Invariance"); the ingestion worker is the only writer. SQLite keeps the whole
+// pipeline self-contained — swap the datasource to PostgreSQL for production.
 
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "postgresql"
+  provider = "sqlite"
   url      = env("DATABASE_URL")
 }
 
-// ---------------------------------------------------------------------------
-// NextAuth (Auth.js) required models
-// ---------------------------------------------------------------------------
+/// A normalized, deduplicated job posting served to the dashboard.
+/// `skills` is a JSON-encoded string array (SQLite has no native arrays).
+model JobPosting {
+  id String @id @default(cuid())
 
-model Account {
-  id                String  @id @default(cuid())
-  userId            String
-  type              String
-  provider          String
-  providerAccountId String
-  refresh_token     String? @db.Text
-  access_token      String? @db.Text
-  expires_at        Int?
-  token_type        String?
-  scope             String?
-  id_token          String? @db.Text
-  session_state     String?
+  // Source provenance
+  source     String // "jsearch" | "serpapi" | "seed"
+  externalId String @unique // stable id from the upstream source
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Raw + normalized identity
+  title           String // original title as posted
+  normalizedTitle String // canonical title from the Level-Sync engine
+  company         String
+  companyTier     Int // 1 or 2 (PRD §3.1 Dual-Tier Matrix)
 
-  @@unique([provider, providerAccountId])
-}
+  // Level-Sync engine output (PRD §3.2.A)
+  level           String // mapped company-facing level, e.g. "L6"
+  universalLevel  Int // universal IC ladder rung (5..7)
+  levelConfidence Float // 0..1 confidence of the mapping
 
-model Session {
-  id           String   @id @default(cuid())
-  sessionToken String   @unique
-  userId       String
-  expires      DateTime
+  // Location
+  location String
+  remote   Boolean @default(false)
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-}
+  // Recency (PRD §3.1 Granular Recency Buckets)
+  postedAt DateTime
 
-model VerificationToken {
-  identifier String
-  token      String   @unique
-  expires    DateTime
+  // Links + content
+  url            String
+  descriptionRaw String
 
-  @@unique([identifier, token])
-}
+  // Insight Extraction Layer (PRD §3.1)
+  skills String // JSON array of high-level required skills
 
-// ---------------------------------------------------------------------------
-// Application models
-// ---------------------------------------------------------------------------
+  // Compensation + Pay-Equity Tracker (PRD §3.2.D, §6)
+  baseMinCents     Int? // null when undisclosed
+  baseMaxCents     Int?
+  compDisclosed    Boolean @default(true)
+  marketPercentile Int? // estimated percentile vs Bay Area market for this tier/level
+  topQuartile      Boolean @default(false)
 
-model User {
-  id            String    @id @default(cuid())
-  name          String?
-  email         String?   @unique
-  emailVerified DateTime?
-  image         String?
-
-  // Credentials auth
-  passwordHash String?
-
-  // Multi-factor authentication (TOTP)
-  mfaSecretCiphertext String? // AES-256-GCM encrypted TOTP secret
-  mfaSecretIv         String?
-  mfaSecretAuthTag    String?
-  mfaEnabled          Boolean @default(false)
-
-  // Notification preferences
-  dailyInsightsEnabled Boolean @default(true)
+  // GenAI Match Score (PRD §3.2.B) — recomputed against the active resume
+  matchScore Int @default(0) // 0..100
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  accounts        Account[]
-  sessions        Session[]
-  plaidItems      PlaidItem[]
-  insightEmailLog InsightEmailLog[]
+  @@index([companyTier, postedAt])
+  @@index([postedAt])
 }
 
-/// Represents a single bank connection (a Plaid "Item").
-/// The access token is encrypted at rest using AES-256-GCM.
-model PlaidItem {
-  id     String @id @default(cuid())
-  userId String
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  plaidItemId String @unique
-  institutionId   String?
-  institutionName String?
-
-  // AES-256-GCM encrypted Plaid access token
-  accessTokenCiphertext String
-  accessTokenIv         String
-  accessTokenAuthTag    String
-
-  status    PlaidItemStatus @default(ACTIVE)
-  createdAt DateTime        @default(now())
-  updatedAt DateTime        @updatedAt
-
-  bankAccounts BankAccount[]
-}
-
-enum PlaidItemStatus {
-  ACTIVE
-  ERROR
-  REVOKED
-}
-
-/// A read-only snapshot of an individual account (checking, savings, credit, etc).
-model BankAccount {
-  id          String    @id @default(cuid())
-  plaidItemId String
-  plaidItem   PlaidItem @relation(fields: [plaidItemId], references: [id], onDelete: Cascade)
-
-  plaidAccountId String  @unique
-  name           String
-  officialName   String?
-  mask           String?
-  type           String
-  subtype        String?
-
-  currentBalanceCents   Int?
-  availableBalanceCents Int?
-  isoCurrencyCode       String? @default("USD")
-
+/// The user's cached professional profile used for Match Score + Resume Tailor.
+/// Kept local only — never forwarded to public LLM training sets (PRD §6).
+model ResumeProfile {
+  id        String   @id @default(cuid())
+  label     String   @default("Primary Resume")
+  content   String // markdown body
+  skills    String // JSON array of normalized skills
+  active    Boolean  @default(true)
   updatedAt DateTime @updatedAt
   createdAt DateTime @default(now())
-
-  transactions Transaction[]
 }
 
-/// Cached read-only transaction data fetched from Plaid.
-model Transaction {
-  id            String      @id @default(cuid())
-  bankAccountId String
-  bankAccount   BankAccount @relation(fields: [bankAccountId], references: [id], onDelete: Cascade)
+/// Audit log of each automated 6-hour ingestion pulse (PRD §3.1, §5.1).
+model IngestionRun {
+  id         String    @id @default(cuid())
+  source     String
+  status     String    @default("running") // running | success | error
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+  inserted   Int       @default(0)
+  updated    Int       @default(0)
+  message    String?
 
-  plaidTransactionId String  @unique
-  name               String
-  merchantName       String?
-  amountCents        Int
-  isoCurrencyCode    String? @default("USD")
-  category           String?
-  pending            Boolean @default(false)
-  date               DateTime
-
-  createdAt DateTime @default(now())
-
-  @@index([bankAccountId, date])
-}
-
-/// Audit log of the daily agentic insight emails that have been sent.
-model InsightEmailLog {
-  id     String @id @default(cuid())
-  userId String
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  summary   String   @db.Text
-  sentAt    DateTime @default(now())
-
-  @@index([userId, sentAt])
+  @@index([startedAt])
 }

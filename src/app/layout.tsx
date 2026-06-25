@@ -1,30 +1,19 @@
 import type { Metadata } from "next";
 import { Inter } from "next/font/google";
-import { getServerSession } from "next-auth";
-
-import { authOptions } from "@/lib/auth";
-import { AuthSessionProvider } from "@/components/providers/session-provider";
 import "./globals.css";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
 export const metadata: Metadata = {
-  title: "BankView — Read-only account dashboard",
-  description: "A secure, read-only view of your bank balances and transactions.",
+  title: "ApexTrack — Executive PM Engine",
+  description:
+    "Automated discovery of leadership-level Bay Area Product Manager roles at Tier 1 & Tier 2 companies, refreshed every 6 hours.",
 };
 
-export default async function RootLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  const session = await getServerSession(authOptions);
-
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className="dark">
-      <body className={`${inter.variable} font-sans antialiased`}>
-        <AuthSessionProvider session={session}>{children}</AuthSessionProvider>
-      </body>
+      <body className={`${inter.variable} font-sans antialiased`}>{children}</body>
     </html>
   );
 }
