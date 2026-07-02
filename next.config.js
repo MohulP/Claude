@@ -5,8 +5,8 @@ const isDev = process.env.NODE_ENV !== "production";
 // Next.js dev mode relies on `eval` for hot-reload source maps, so
 // 'unsafe-eval' is only permitted outside of production builds.
 const scriptSrc = isDev
-  ? "'self' 'unsafe-inline' 'unsafe-eval' https://cdn.plaid.com"
-  : "'self' 'unsafe-inline' https://cdn.plaid.com";
+  ? "'self' 'unsafe-inline' 'unsafe-eval'"
+  : "'self' 'unsafe-inline'";
 
 const contentSecurityPolicy = `
   default-src 'self';
@@ -14,8 +14,8 @@ const contentSecurityPolicy = `
   style-src 'self' 'unsafe-inline';
   img-src 'self' data: https:;
   font-src 'self' data:;
-  connect-src 'self' https://*.plaid.com;
-  frame-src 'self' https://cdn.plaid.com;
+  connect-src 'self';
+  frame-src 'self';
   object-src 'none';
   base-uri 'self';
   form-action 'self';
